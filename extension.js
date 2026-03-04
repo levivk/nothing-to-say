@@ -7,6 +7,7 @@ import Meta from "gi://Meta";
 import Shell from "gi://Shell";
 import Gvc from "gi://Gvc";
 import GObject from "gi://GObject";
+import Clutter from "gi://Clutter";
 
 import * as Main from "resource:///org/gnome/shell/ui/main.js";
 import * as PanelMenu from "resource:///org/gnome/shell/ui/panelMenu.js";
@@ -171,35 +172,21 @@ function show_osd(text, muted, level) {
   }
 }
 
-function on_activate({ give_feedback }) {
-  toggle_mute(!microphone.muted, give_feedback);
-}
+function set_mute (mute) {
 
-let toggle_mute_timeout_id = null;
+  microphone.muted = mute;
 
-function toggle_mute(mute, give_feedback) {
-  // use a delay before toggling; this makes push-to-talk/mute work
-  if (toggle_mute_timeout_id) {
-    GLib.Source.remove(toggle_mute_timeout_id);
-    if (give_feedback) {
-      // keep osd visible
-      show_osd(null, !mute, mute ? microphone.level : 0);
+  if (settings.get_boolean("show-osd")) {
+    show_osd(null, mute, mute ? 0 : microphone.level);
+  }
+
+  if (settings.get_boolean("play-feedback-sounds")) {
+    if (mute) {
+      audio_player.play_off();
+    } else {
+      audio_player.play_on();
     }
   }
-  toggle_mute_timeout_id = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 100, () => {
-    toggle_mute_timeout_id = null;
-    microphone.muted = mute;
-    if (give_feedback) {
-      show_osd(null, mute, mute ? 0 : microphone.level);
-    }
-    if (settings.get_boolean("play-feedback-sounds")) {
-      if (mute) {
-        audio_player.play_off();
-      } else {
-        audio_player.play_on();
-      }
-    }
-  });
 }
 
 export default class extends Extension {
@@ -233,15 +220,22 @@ export default class extends Extension {
     microphone.connect("notify::muted", () => {
       panel_button.icon.icon_name = get_icon_name(microphone.muted);
     });
+
+    // Keybinding for press and release
     Main.wm.addKeybinding(
       KEYBINDING_KEY_NAME,
       settings,
-      Meta.KeyBindingFlags.NONE,
+      Meta.KeyBindingFlags.IGNORE_AUTOREPEAT | Meta.KeyBindingFlags.TRIGGER_RELEASE,
       Shell.ActionMode.NORMAL | Shell.ActionMode.OVERVIEW,
-      () => {
-        on_activate({ give_feedback: settings.get_boolean("show-osd") });
+      (display, window, event, binding) => {
+        if (event.type() == Clutter.EventType.KEY_PRESS) {
+          set_mute(false);
+        } else if (event.type() == Clutter.EventType.KEY_RELEASE) {
+          set_mute(true);
+        }
       },
     );
+
     settings.connect("changed::icon-visibility", () => {
       panel_button.visible = icon_should_be_visible(microphone.active);
     });
@@ -255,9 +249,5 @@ export default class extends Extension {
     microphone = null;
     panel_button.destroy();
     panel_button = null;
-    if (toggle_mute_timeout_id) {
-      GLib.Source.remove(toggle_mute_timeout_id);
-      toggle_mute_timeout_id = null;
-    }
   }
 }
